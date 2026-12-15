@@ -22,8 +22,9 @@ test('local API signs a job, synthesizes, and delivers MP3', { timeout: 15000 },
     assert.equal(req.headers.authorization, 'Bearer hf_mock');
     const body = JSON.parse(await new Promise(r => { let s=''; req.on('data', c => s+=c); req.on('end', () => r(s)); }));
     assert.equal(body.model, 'hexgrad/Kokoro-82M:deepinfra');
+    await wait(30);
     res.writeHead(200, { 'content-type': 'audio/mpeg' });
-    res.end(Buffer.concat([Buffer.from('ID3'), Buffer.alloc(200)]));
+    res.end(Buffer.concat([Buffer.from('ID3'), Buffer.alloc(2000)]));
   });
   await new Promise(r => mock.listen(0, '127.0.0.1', r));
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'strategy-audio-test-'));
@@ -38,6 +39,7 @@ test('local API signs a job, synthesizes, and delivers MP3', { timeout: 15000 },
     KOKORO_PRICE_CHECKED_AT: new Date().toISOString().slice(0,10),
     EXPLAIN_WORKER_SECRET: 'test-secret',
     FFMPEG_PATH: fakeFfmpeg,
+    DATA_DIR: path.join(temp, 'jobs'),
     PATH: temp + path.delimiter + process.env.PATH
   };
   const app = spawn(process.execPath, ['src/server.js'], { cwd: root, env, stdio: 'ignore' });
@@ -58,7 +60,7 @@ test('local API signs a job, synthesizes, and delivers MP3', { timeout: 15000 },
     const audio = await fetch(`http://127.0.0.1:${apiPort}/api/jobs/${job.id}/audio`);
     assert.equal(audio.status, 200);
     assert.equal(audio.headers.get('content-type'), 'audio/mpeg');
-    const saved = fs.readFileSync(path.join(root, 'data/jobs', job.id, 'job.json'), 'utf8');
+    const saved = fs.readFileSync(path.join(temp, 'jobs', job.id, 'job.json'), 'utf8');
     assert.ok(!saved.includes('hf_mock'));
     assert.ok(!saved.includes('This is a short test passage'));
     const longText = ('A sentence for a complete meeting recording. ').repeat(110);
@@ -67,9 +69,14 @@ test('local API signs a job, synthesizes, and delivers MP3', { timeout: 15000 },
     assert.equal(previewQuote.quote.words, 60);
     assert.equal(fullQuote.quote.words, 770);
     assert.ok(fullQuote.chunkCount > previewQuote.chunkCount);
-    const full = await fetch(`http://127.0.0.1:${apiPort}/api/jobs`, { method:'POST', headers:{'content-type':'application/json','x-harness-hf-token':'hf_mock'}, body:JSON.stringify({ text:longText, model:'kokoro', voice:'af_heart', maxUsd:1 }) });
+    const [full, second] = await Promise.all([
+      fetch(`http://127.0.0.1:${apiPort}/api/jobs`, { method:'POST', headers:{'content-type':'application/json','x-harness-hf-token':'hf_mock'}, body:JSON.stringify({ text:longText, model:'kokoro', voice:'af_heart' }) }),
+      fetch(`http://127.0.0.1:${apiPort}/api/jobs`, { method:'POST', headers:{'content-type':'application/json','x-harness-hf-token':'hf_mock'}, body:JSON.stringify({ text:longText + ' Another meeting ends.', model:'kokoro', voice:'af_heart' }) })
+    ]);
     assert.equal(full.status, 202);
+    assert.equal(second.status, 202);
     const fullJob = await full.json();
+    const secondJob = await second.json();
     assert.ok(fullJob.total > 1);
     let finished;
     for (let i=0;i<80;i++) {
@@ -79,6 +86,15 @@ test('local API signs a job, synthesizes, and delivers MP3', { timeout: 15000 },
     }
     assert.equal(finished.status, 'complete', finished.error);
     assert.equal(finished.completed, fullJob.total);
+    let secondFinished;
+    for (let i=0;i<80;i++) {
+      secondFinished = await (await fetch(`http://127.0.0.1:${apiPort}/api/jobs/${secondJob.id}`)).json();
+      if (['complete','failed'].includes(secondFinished.status)) break;
+      await wait(50);
+    }
+    assert.equal(secondFinished.status, 'complete', secondFinished.error);
+    const library = await (await fetch(`http://127.0.0.1:${apiPort}/api/library`)).json();
+    assert.deepEqual(new Set(library.recordings.map(r => r.id)), new Set([fullJob.id, secondJob.id]));
   } finally {
     app.kill(); mock.close();
     fs.rmSync(temp, { recursive:true, force:true });

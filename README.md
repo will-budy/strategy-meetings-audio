@@ -24,4 +24,6 @@ The app prepares text without modifying the Markdown source, splits long text in
 
 Choosing a meeting clears any pasted-text override. The page explicitly says whether the full MP3 will use pasted text or the complete selected transcript, and quotes their different character counts. Previews use about 60 words from the prepared text (roughly 30 seconds); full generation uses every prepared chunk.
 
+The audio library sits above the three studio columns. It lists completed full MP3s, including their measured duration, voice, playback, and download. Preview clips stay in the job area. Switching between meeting tabs does not stop the library player or a running render. Each job has its own progress and cancel control; multiple jobs can run at once. Completed MP3s stay under ignored `data/jobs/` until removed manually.
+
 This is a local single-user application. Before hosting it publicly, add user authentication, HTTPS, worker ingress restrictions, rate limits, storage retention, and a pricing integration. The local API and worker currently run as two listeners in one Node process.

@@ -2,14 +2,14 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import ffmpegStatic from 'ffmpeg-static';
 import { MODELS, transcriptNames, transcript, prepare, chunks, quote } from './core.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const transcripts = path.join(root, 'transcripts');
-const data = path.join(root, 'data', 'jobs');
+const data = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(root, 'data', 'jobs');
 const publicDir = path.join(root, 'public');
 fs.mkdirSync(data, { recursive: true });
 for (const line of (fs.existsSync(path.join(root, '.env')) ? fs.readFileSync(path.join(root, '.env'), 'utf8') : '').split('\n')) {
@@ -61,6 +61,24 @@ function save(job) {
 function update(id, fields) { const job = { ...load(id), ...fields, updatedAt: new Date().toISOString() }; save(job); return job; }
 function signed(raw) { return crypto.createHmac('sha256', secret).update(raw).digest('hex'); }
 function publicJob(job) { const { text, ...safe } = job; return safe; }
+function durationSeconds(file) {
+  const result = spawnSync(process.env.FFMPEG_PATH || ffmpegStatic || 'ffmpeg', ['-hide_banner', '-i', file], { encoding: 'utf8', maxBuffer: 100000 });
+  const match = result.stderr?.match(/Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/);
+  return match ? Math.round((Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])) * 10) / 10 : null;
+}
+function library() {
+  return fs.readdirSync(data).flatMap(id => {
+    if (!/^[a-f0-9]{32}$/.test(id)) return [];
+    try {
+      const job = load(id), audio = path.join(data, id, 'audio.mp3');
+      if (job.status !== 'complete' || job.preview || !fs.existsSync(audio)) return [];
+      if (transcriptNames(transcripts).includes(job.transcript) && job.estimate?.characters < transcript(transcripts, job.transcript).length / 2) return [];
+      const size = fs.statSync(audio).size;
+      if (size < 1024) return [];
+      return [{ id, transcript: job.transcript, model: MODELS[job.options.model]?.label || job.options.model, voice: job.options.voice, createdAt: job.createdAt, durationSeconds: durationSeconds(audio), bytes: size, url: `/api/jobs/${id}/audio` }];
+    } catch { return []; }
+  }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
 function selectedText(input) {
   const raw = input.text != null ? String(input.text) : transcript(transcripts, input.transcript);
   if (raw.length > 150000) throw new Error('Transcript exceeds 150,000 characters');
@@ -79,6 +97,7 @@ function settings(input) {
 async function api(req, res) {
   const url = new URL(req.url, `http://${host}:${apiPort}`);
   try {
+    if (req.method === 'GET' && url.pathname === '/api/library') return send(res, 200, { recordings: library() });
     if (req.method === 'GET' && url.pathname === '/api/bootstrap') {
       return send(res, 200, { transcripts: transcriptNames(transcripts).map(name => ({ name, characters: transcript(transcripts, name).length })), models: MODELS, tokenConfigured: Boolean(process.env.HF_TOKEN) });
     }
@@ -94,7 +113,7 @@ async function api(req, res) {
       const token = String(req.headers['x-harness-hf-token'] || process.env.HF_TOKEN || '').trim();
       if (!token) throw new Error('Add a Hugging Face token for Inference Providers');
       const id = crypto.randomBytes(16).toString('hex');
-      const job = { id, transcript: input.transcript || 'pasted text', preview: Boolean(input.preview), options, estimate, status: 'queued', completed: 0, total: chunks(text).length, createdAt: new Date().toISOString() };
+      const job = { id, transcript: input.text?.trim() ? 'pasted text' : input.transcript, preview: Boolean(input.preview), options, estimate, status: 'queued', completed: 0, total: chunks(text).length, createdAt: new Date().toISOString() };
       save(job);
       const payload = JSON.stringify({ id, text, token, options, preview: job.preview });
       const result = await fetch(`http://${host}:${workerPort}/jobs`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-explain-signature': signed(payload) }, body: payload, signal: AbortSignal.timeout(10000) });
