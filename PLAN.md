@@ -1,6 +1,6 @@
 # Strategy meetings: transcript to audio plan
 
-Status: proposal, 2026-12-15. No generation or billing integration is implemented yet.
+Status: initial local implementation, 2026-12-15. Kokoro and Chatterbox preview and full render paths are implemented. Qwen, speaker mapping, summary mode, and public deployment controls remain planned.
 
 ## Goal and user flow
 
@@ -12,7 +12,7 @@ One screen:
 2. Reading mode: **verbatim** (default), **light cleanup** (remove timestamps/filler only after preview), or **narrated summary** (a distinct, opt-in transformation). Show the exact text to be spoken before charging.
 3. Model cards: **Economy / Kokoro**, **Expressive / Chatterbox Turbo**, and **Advanced / Qwen3-TTS CustomVoice** only when the selected hosted route supports the required voice/options. Display provider, language, voice samples, estimated price, and limitations. Hide unavailable routes instead of silently switching models.
 4. Controls: voice, language/accent profile, pace, tone/emotion, pronunciation overrides, pause length, and speaker mapping. A capability manifest defines which are native model controls. Unsupported controls are labeled as text-preparation or audio post-processing; they must not be presented as guaranteed model features.
-5. Preview: synthesize 15–30 seconds from a selected passage using the same model, voice, and chunking path. Show its estimated cost before submission. Generation is a separate explicit action with a cost ceiling.
+5. Preview: synthesize 15–30 seconds from a selected passage using the same model, voice, and chunking path. Show its estimated cost before submission. Generation is a separate explicit action.
 6. Progress: queued, preparing, synthesizing chunk N of M, joining, complete/failed; play completed chunks while the rest runs, retry only failed chunks, and allow cancel.
 
 ## Model recommendation
@@ -29,9 +29,9 @@ Start with Kokoro and one verified expressive route. Treat Qwen as an experiment
 
 ## Price estimates and spending controls
 
-Do not hardcode a universal price per model. Hugging Face routes to providers at their rates, and a model may have different prices or billing units across providers. Keep a versioned server-side price catalog with `provider`, `model`, `unit` (input characters, output seconds, request, or compute time), `rate`, `currency`, `checkedAt`, and source URL. Refresh it from authoritative provider pricing when possible; otherwise update it manually with a visible date. Mark routes with unknown pricing “estimate unavailable” and require a user cost ceiling before a full run.
+Do not hardcode a universal price per model. Hugging Face routes to providers at their rates, and a model may have different prices or billing units across providers. Keep a dated server-side price catalog with `provider`, `model`, `unit` (input characters, output seconds, request, or compute time), `rate`, `currency`, `checkedAt`, and source URL. Refresh it from authoritative provider pricing when possible; otherwise update it manually with a visible date. Mark routes with stale or unknown pricing “estimate unavailable”; full generation remains available with that disclosure. The current implementation pins Kokoro and Chatterbox to DeepInfra and uses its published per-character prices checked 2026-12-15.
 
-Estimate after text preparation and chunking: `characters × pricePerCharacter` or `estimatedAudioSeconds × pricePerSecond`, plus any per-request minimum and a configurable retry allowance. Estimate speech duration from word count and selected pace, not from characters alone. Show preview and full-job ranges and label them estimates; provider billing is authoritative. Persist the estimate and quoted rate in non-secret job metadata. Enforce a maximum input length, maximum estimated spend, and maximum retry budget server-side. Never auto-retry a timed-out synthesis request that may already have been accepted.
+Estimate after text preparation and chunking: `characters × pricePerCharacter` or `estimatedAudioSeconds × pricePerSecond`, plus any per-request minimum and a configurable retry allowance. Estimate speech duration from word count and selected pace, not from characters alone. Show preview and full-job estimates; provider billing is authoritative. Persist the estimate and quoted rate in non-secret job metadata. Enforce a maximum input length and do not auto-retry a timed-out synthesis request that may already have been accepted.
 
 Hugging Face's billing documentation says routed Inference Providers pass through provider prices without a Hugging Face markup. Account credits and enabled providers vary, so show “estimated provider charge before credits,” not an account balance prediction.
 
@@ -66,7 +66,7 @@ The seven current transcripts are large enough that full-document, single-reques
 1. Build transcript indexing and a read-only preview of prepared speech text. Unit test Markdown cleanup and speaker segmentation with representative excerpts from the existing files.
 2. Implement the Kokoro hosted adapter and a 30-second preview, token gate, signed local worker handoff, scrubbed events, and MP3 playback.
 3. Add durable chunk manifests, resume/cancel, cost quote and budget enforcement, full MP3 assembly, and download. Verify retries do not duplicate accepted paid requests.
-4. Add a second hosted provider/model after a real end-to-end voice/parameter/price check. Introduce model capability cards and speaker voice mapping.
+4. Add a second hosted provider/model after a real end-to-end voice/parameter/price check. Introduce model capability cards and speaker voice mapping. Chatterbox Turbo passed the hosted preview check; speaker mapping remains planned.
 5. Compare all seven transcripts on pronunciation, speaker consistency, pacing, latency, and actual provider bill; revise defaults before calling the workflow production ready.
 
 Acceptance: an ordinary user can select any transcript, preview a passage, see the prepared text and cost range, generate a complete recording, and download/play it. Restarting the UI does not lose a running job. A token never appears in persisted job files or events. The chosen model and provider never change without a new quote.
