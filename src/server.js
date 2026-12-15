@@ -132,7 +132,25 @@ async function api(req, res) {
       if (req.method === 'GET' && action === 'audio') {
         const file = path.join(data, id, 'audio.mp3');
         if (!fs.existsSync(file) || load(id).status !== 'complete') return send(res, 404, { error: 'Audio not ready' });
-        res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': fs.statSync(file).size, 'Content-Disposition': `inline; filename="${id}.mp3"` });
+        const size = fs.statSync(file).size;
+        const headers = { 'Content-Type': 'audio/mpeg', 'Accept-Ranges': 'bytes', 'Content-Disposition': `inline; filename="${id}.mp3"` };
+        const range = req.headers.range;
+        if (range) {
+          const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+          let start, end;
+          if (match && (match[1] || match[2])) {
+            if (match[1]) { start = Number(match[1]); end = match[2] ? Number(match[2]) : size - 1; }
+            else { const suffix = Number(match[2]); start = Math.max(0, size - suffix); end = size - 1; }
+          }
+          if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= size || end < start || !match?.[1] && start === size) {
+            res.writeHead(416, { ...headers, 'Content-Range': `bytes */${size}`, 'Content-Length': 0 });
+            return res.end();
+          }
+          end = Math.min(end, size - 1);
+          res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+          return fs.createReadStream(file, { start, end }).pipe(res);
+        }
+        res.writeHead(200, { ...headers, 'Content-Length': size });
         return fs.createReadStream(file).pipe(res);
       }
     }
